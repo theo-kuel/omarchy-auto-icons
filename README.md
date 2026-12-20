@@ -8,8 +8,6 @@ Papercraft recolors applications that have a matching icon template. New desktop
 
 Auto Icons automates that work. It uses existing Papercraft and hand-authored templates first. For unmatched apps, it traces the local artwork into an SVG template, retaining recognizable shapes and using shades of the system accent to tone down brand colors while keeping details legible. Omarchy recolors the resulting icon whenever you switch themes. If the launcher has no usable local artwork, Auto Icons creates an initial in the same style.
 
-![Synthetic source icons compared with generated icons in two themes](preview.png)
-
 ## App menu before and after
 
 Both screenshots show the same Omarchy app menu in Tokyo Night. Existing system icons appear in both views.
