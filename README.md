@@ -1,6 +1,12 @@
 # Auto Icons for Omarchy
 
-Auto Icons is an offline background service for Papercraft. It makes theme-aware icons for application-menu entries that lack a Papercraft icon. It uses locally installed artwork, keeps its main shapes, and places the traced SVG paths in Omarchy templates. Switching colors is handled by Omarchy.
+Auto Icons brings third-party app icons into Omarchy's Papercraft style. It runs in the background and generates theme-aware icons offline from locally installed artwork.
+
+## Why Auto Icons?
+
+Papercraft recolors applications that have a matching icon template. New desktop apps, web apps, Flatpaks, and AppImages can still show their original icons when there is no template. Those icons keep their own colors when you switch themes, which can make the application menu look inconsistent. Creating each template by hand means finding the source artwork, tracing the design, and wiring it into the launcher.
+
+Auto Icons automates that work. It uses existing Papercraft and hand-authored templates first. For unmatched apps, it traces the local artwork into an SVG template, retaining recognizable shapes and using shades of the system accent to tone down brand colors while keeping details legible. Omarchy recolors the resulting icon whenever you switch themes. If the launcher has no usable local artwork, Auto Icons creates an initial in the same style.
 
 ![Synthetic source icons compared with generated icons in two themes](preview.png)
 
