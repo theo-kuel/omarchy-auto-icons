@@ -31,12 +31,16 @@ No internet access is used by the plugin. If the source icon is unavailable or u
 
 Enabling this service authorizes it to update the Icon field of eligible user launchers and create local overrides for eligible package launchers. Disable and remove its generated files using the commands below.
 
-Clone or copy this repository to `~/.config/omarchy/plugins/kerry.auto-icons`, then run:
+Install the required packages, then install and enable Auto Icons in one command. Omarchy may prompt for permission to install missing packages.
 
 ```sh
-omarchy plugin validate ~/.config/omarchy/plugins/kerry.auto-icons
-omarchy shell shell rescanPlugins
-omarchy plugin enable kerry.auto-icons
+omarchy pkg add python-pillow potrace librsvg && omarchy plugin add https://github.com/theo-kuel/omarchy-auto-icons --enable --yes
+```
+
+If the packages are already installed, use:
+
+```sh
+omarchy plugin add https://github.com/theo-kuel/omarchy-auto-icons --enable --yes
 ```
 
 The first scan starts automatically. Subsequent additions and icon updates are processed in the background. For a manual scan:
