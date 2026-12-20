@@ -10,6 +10,17 @@ Auto Icons automates that work. It uses existing Papercraft and hand-authored te
 
 ![Synthetic source icons compared with generated icons in two themes](preview.png)
 
+## App menu before and after
+
+Both screenshots show the same Omarchy app menu in Tokyo Night. Existing system icons appear in both views.
+
+| Before Auto Icons | After Auto Icons |
+| --- | --- |
+| Apps without Papercraft templates keep their original colors. | Generated icons use the theme accent and retain recognizable shapes. |
+| ![Omarchy app menu with original third-party icon colors](docs/app-menu-before.png) | ![Omarchy app menu with Auto Icons applied](docs/app-menu-after.png) |
+
+The before view was recreated by temporarily disabling Auto Icons and its supplemental templates.
+
 ## Requirements
 
 - An Omarchy release with third-party service plugins, Papercraft, and the icon template renderer
