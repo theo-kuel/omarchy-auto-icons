@@ -81,6 +81,48 @@ class IntegrationTests(unittest.TestCase):
         for hue in ("icon_red", "icon_orange", "icon_mark"):
             self.assertNotIn(hue, result)
 
+    def test_local_edit_during_generation_wins(self):
+        path = self.launcher(self.data, "local.desktop", "missing")
+        modified = path.read_text().replace("Name=Example", "Name=Concurrent edit")
+        self.edit_during_generation(path, modified)
+        self.assertEqual(path.read_text(), modified)
+
+    def test_new_user_override_during_generation_wins(self):
+        self.launcher(self.system, "package.desktop", "missing")
+        target = self.generated("package.desktop")
+        modified = DESKTOP.format(icon="user-icon")
+        self.edit_during_generation(target, modified)
+        self.assertEqual(target.read_text(), modified)
+
+    def edit_during_generation(self, path, modified):
+        from artwork import template
+
+        def edit_then_trace(image, title):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(modified)
+            return template(image, title)
+
+        with patch("auto_icons.template", side_effect=edit_then_trace):
+            self.runner().run()
+
+    def test_cleanup_rechecks_launcher_snapshot(self):
+        package = self.launcher(self.system, "package.desktop", "missing")
+        self.runner().run()
+        override = self.generated(package.name)
+        modified = override.read_text().replace("Name=Example", "Name=Concurrent edit")
+        runner = self.runner()
+
+        def edit_then_restore(path, owned, snapshot):
+            path.write_text(modified)
+            return restore(path, owned, snapshot)
+
+        restore = runner.restore
+        package.unlink()
+        with patch.object(runner, "restore", side_effect=edit_then_restore):
+            runner.run()
+        self.assertEqual(override.read_text(), modified)
+        self.assertTrue((runner.templates / f"{self.alias(override)}.svg.tpl").exists())
+
     def test_package_updates_and_removal(self):
         self.icon(self.system,"paint.svg")
         package = self.launcher(self.system,"paint.desktop","paint")

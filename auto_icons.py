@@ -9,7 +9,6 @@ import fcntl
 import hashlib
 from io import BytesIO
 import json
-import mmap
 import os
 from pathlib import Path
 import re
@@ -39,17 +38,36 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read(path, limit):
+def identity(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def read_snapshot(path, limit):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError("expected a regular file")
         data = stream.read(limit + 1)
+        if identity(info) != identity(os.fstat(stream.fileno())):
+            raise OSError("file changed while reading")
     if len(data) > limit:
         raise ValueError(f"file exceeds {limit} bytes")
-    return data
+    return data, identity(info), stat.S_IMODE(info.st_mode)
 
 
-def atomic(path, data, mode=0o644):
+def read(path, limit):
+    return read_snapshot(path, limit)[0]
+
+
+def still_matches(path, snapshot):
+    try:
+        return (not path.is_symlink() and read_snapshot(path, DESKTOP_MAX) == snapshot
+                and identity(path.lstat()) == snapshot[1])
+    except (OSError, ValueError):
+        return False
+
+
+def atomic(path, data, mode=0o644, *, expected=None, exclusive=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".auto-icons-", delete=False) as file:
         temporary = Path(file.name)
@@ -57,7 +75,16 @@ def atomic(path, data, mode=0o644):
             file.write(data)
             file.close()
             temporary.chmod(mode)
-            temporary.replace(path)
+            if exclusive:
+                try:
+                    os.link(temporary, path)
+                except FileExistsError:
+                    return False
+            else:
+                if expected is not None and not still_matches(path, expected):
+                    return False
+                temporary.replace(path)
+            return True
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -139,22 +166,28 @@ def appimage_icon(path, icon):
     unpack = shutil.which("unsquashfs")
     if not unpack:
         return None
-    with path.open("rb") as file:
-        with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            if data[:4] != b"\x7fELF" or data[8:11] != b"AI\x02":
-                return None
-            end = min(len(data), 32 * 1024 * 1024)
-            offset = data.find(b"hsqs", 11, end)
-            while offset >= 0:
-                if offset + 96 <= len(data):
-                    block = struct.unpack_from("<I", data, offset + 12)[0]
-                    version = struct.unpack_from("<HH", data, offset + 28)
-                    used = struct.unpack_from("<Q", data, offset + 40)[0]
-                    if version == (4, 0) and block in {2**n for n in range(12,21)} and 96 <= used <= len(data)-offset:
-                        break
-                offset = data.find(b"hsqs", offset + 4, end)
-            if offset < 0:
-                return None
+    header_limit = 32 * 1024 * 1024
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        data = file.read(header_limit + 96)
+        if identity(info) != identity(os.fstat(file.fileno())):
+            return None
+    if data[:4] != b"\x7fELF" or data[8:11] != b"AI\x02":
+        return None
+    end = min(len(data), header_limit)
+    offset = data.find(b"hsqs", 11, end)
+    while offset >= 0:
+        if offset + 96 <= len(data):
+            block = struct.unpack_from("<I", data, offset + 12)[0]
+            version = struct.unpack_from("<HH", data, offset + 28)
+            used = struct.unpack_from("<Q", data, offset + 40)[0]
+            if version == (4, 0) and block in {2**n for n in range(12,21)} and 96 <= used <= info.st_size-offset:
+                break
+        offset = data.find(b"hsqs", offset + 4, end)
+    if offset < 0:
+        return None
     leaf = Path(icon).name
     stems = {leaf, Path(leaf).stem} - {"", ".", ".."}
     command = [unpack, "-processors", "1", "-offset", str(offset)]
@@ -268,25 +301,29 @@ class Reconciler:
             matches = sorted(matches, key=lambda pair: (not pair[1].is_relative_to(owner), pair[0]))
         return [path for _, path in matches if safe_file(path)][:8]
 
-    def restore(self, path, owned):
+    def restore(self, path, owned, snapshot):
         meta, body, unchanged, still_owned = owned
-        if path.is_symlink():
-            return
         if unchanged and meta["origin"] == "system":
-            path.unlink()
+            if not still_matches(path, snapshot):
+                self.claimed.add(meta["alias"])
+                return
+            path.unlink(missing_ok=True)
         else:
             if still_owned:
                 body = replace_icon(body, meta["icon"])
             newline = meta.get("newline", "\n")
-            atomic(path, body.replace("\n", "\r\n").encode() if newline == "\r\n" else body.encode(),
-                   path.stat().st_mode & 0o777)
+            contents = body.replace("\n", "\r\n") if newline == "\r\n" else body
+            if not atomic(path, contents.encode(), snapshot[2], expected=snapshot):
+                self.claimed.add(meta["alias"])
+                return
         self.changed = True
         self.stats["restored"] += 1
 
     def process(self, app_id, candidates, remove):
         desktop, owner = candidates[0]
         local = owner == self.data
-        raw = read(desktop, DESKTOP_MAX).decode("utf-8")
+        snapshot = read_snapshot(desktop, DESKTOP_MAX)
+        raw = snapshot[0].decode("utf-8")
         data = raw.replace("\r\n", "\n")
         owned = unpack_override(data) if local and not desktop.is_symlink() else None
         override = desktop if local else self.applications/app_id
@@ -301,7 +338,7 @@ class Reconciler:
                 if still_owned and not remove:
                     self.claimed.add(alias)
                 else:
-                    self.restore(override, owned)
+                    self.restore(override, owned, snapshot)
                 return
             local = meta["origin"] == "local"
             if local:
@@ -310,13 +347,13 @@ class Reconciler:
                 source_desktop, owner = candidates[1]
                 data = read(source_desktop, DESKTOP_MAX).decode("utf-8").replace("\r\n", "\n")
             else:
-                self.restore(override, owned)
+                self.restore(override, owned, snapshot)
                 return
         entry = parse(data)
         icon = entry.get("Icon", "")
         if remove or not self.visible(app_id, entry) or self.existing_template(icon):
             if owned:
-                self.restore(override, owned)
+                self.restore(override, owned, snapshot)
             return
         if override.is_symlink() or (icon.startswith(PREFIX) and not owned):
             return
@@ -373,9 +410,10 @@ class Reconciler:
             self.stats["written"] += 1
         wrapped = packed_override(data, alias, "local" if local else "system", entry.get("Icon"),
                                   owned[0].get("newline", "\n") if owned else ("\r\n" if "\r\n" in raw else "\n"))
-        if not override.exists() or read(override, DESKTOP_MAX) != wrapped:
-            atomic(override, wrapped, (override.stat().st_mode & 0o777) if override.exists() else 0o644)
-            self.changed = True
+        if override != desktop:
+            self.changed |= atomic(override, wrapped, exclusive=True)
+        elif snapshot[0] != wrapped:
+            self.changed |= atomic(override, wrapped, snapshot[2], expected=snapshot)
         self.claimed.add(alias)
 
     def run(self, remove=False):

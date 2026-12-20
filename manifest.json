@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "kerry.auto-icons",
   "name": "Auto Icons",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "Kerry",
   "license": "MIT",
   "description": "Create offline Papercraft icons for applications missing a themed icon.",
