@@ -1,0 +1,56 @@
+# Auto Icons for Omarchy
+
+Auto Icons is an offline background service for Papercraft. It makes theme-aware icons for application-menu entries that lack a Papercraft icon. It uses locally installed artwork, keeps its main shapes, and places the traced SVG paths in Omarchy templates. Switching colors is handled by Omarchy.
+
+![Synthetic source icons compared with generated icons in two themes](preview.png)
+
+## Requirements
+
+- An Omarchy release with third-party service plugins, Papercraft, and the icon template renderer
+- Arch packages: `python-pillow`, `potrace`, `librsvg`
+- Optional: `squashfs-tools` for Type 2 AppImages with only embedded artwork
+
+No internet access is used by the plugin. If the source icon is unavailable or unreadable, an initial is used. Detailed raster artwork can lose texture during tracing.
+
+## Install
+
+Enabling this service authorizes it to update the Icon field of eligible user launchers and create local overrides for eligible package launchers. Disable and remove its generated files using the commands below.
+
+Clone or copy this repository to `~/.config/omarchy/plugins/kerry.auto-icons`, then run:
+
+```sh
+omarchy plugin validate ~/.config/omarchy/plugins/kerry.auto-icons
+omarchy shell shell rescanPlugins
+omarchy plugin enable kerry.auto-icons
+```
+
+The first scan starts automatically. Subsequent additions and icon updates are processed in the background. For a manual scan:
+
+```sh
+python -B ~/.config/omarchy/plugins/kerry.auto-icons/auto_icons.py
+```
+
+## Scope
+
+- Follows the visible application's desktop entry and local XDG icon directories. Local launchers, browser web apps, Flatpak exports, and AppImage managers that install a desktop file are supported. A standalone AppImage without a menu entry is outside its scope.
+- A Type 2 AppImage may supply its artwork through its embedded .DirIcon or a top-level icon matching the desktop entry. It is read with unsquashfs and is never executed. Type 1 images and layouts outside those paths use normal local artwork lookup or the fallback.
+- Existing Papercraft templates take precedence. Applications sharing the same source icon name get separate generated IDs. A native package and a Flatpak with the same icon name prefer artwork from their own data roots.
+- Generated SVG templates live under `~/.config/omarchy/icons/papercraft`. Other icon sets show the original-color fallback for managed entries. Stock files are left intact. Package launchers use an XDG user override, and user-owned launchers get an annotated Icon field. Edits to managed launchers are respected. Generated artwork for removed applications is cleaned up on the next scan.
+- Rootless Flatpak default export locations are scanned along with paths from XDG_DATA_DIRS. For custom installations, include the export directory in XDG_DATA_DIRS so Omarchy itself can see the applications.
+- The watcher uses desktop-entry changes and a one-minute reconciliation for icon-only changes. SVG decoding is bounded, and only paths produced by the local tracer are written to the template.
+
+## Disable and remove
+
+Disabling stops automation and keeps the generated icons. To restore original launcher references and remove generated files, run:
+
+```sh
+omarchy plugin disable kerry.auto-icons
+python -B ~/.config/omarchy/plugins/kerry.auto-icons/auto_icons.py --remove-generated
+```
+
+## Test
+
+```sh
+python -B -m unittest discover -s tests -v
+omarchy plugin validate .
+```
