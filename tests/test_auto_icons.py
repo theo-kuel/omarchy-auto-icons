@@ -121,7 +121,7 @@ class IntegrationTests(unittest.TestCase):
         with patch.object(runner, "restore", side_effect=edit_then_restore):
             runner.run()
         self.assertEqual(override.read_text(), modified)
-        self.assertTrue((runner.templates / f"{self.alias(override)}.svg.tpl").exists())
+        self.assertTrue(((runner.icon_sets/"papercraft") / f"{self.alias(override)}.svg.tpl").exists())
 
     def test_package_updates_and_removal(self):
         self.icon(self.system,"paint.svg")
@@ -140,21 +140,21 @@ class IntegrationTests(unittest.TestCase):
         package.unlink()
         self.runner().run()
         self.assertFalse(installed.exists())
-        self.assertFalse((self.runner().templates/f"{alias}.svg.tpl").exists())
+        self.assertFalse(((self.runner().icon_sets/"papercraft")/f"{alias}.svg.tpl").exists())
         self.assertFalse((self.runner().fallback/f"{alias}.png").exists())
 
     def test_stock_and_manual_templates_win(self):
         self.launcher(self.system,"preinstalled.desktop","preinstalled")
         self.launcher(self.data,"custom.desktop","custom")
         for directory,name in [(self.stock/"icons/papercraft","preinstalled"),
-                               (self.runner().templates,"custom")]:
+                               ((self.runner().icon_sets/"papercraft"),"custom")]:
             directory.mkdir(parents=True,exist_ok=True)
             (directory/f"{name}.svg.tpl").write_text("manual")
         self.assertEqual(self.runner().run(), {})
         self.assertFalse(self.generated("preinstalled.desktop").exists())
         self.assertEqual(self.alias(self.generated("custom.desktop")),"custom")
         self.runner().run(True)
-        self.assertEqual((self.runner().templates/"custom.svg.tpl").read_text(),"manual")
+        self.assertEqual(((self.runner().icon_sets/"papercraft")/"custom.svg.tpl").read_text(),"manual")
 
     def test_local_icons_restore_and_respect_user_edit(self):
         source = self.icon(self.data,"web.svg")
@@ -183,7 +183,7 @@ class IntegrationTests(unittest.TestCase):
         source.write_bytes(VECTOR.replace(b"#f08720",b"#7c4aff"))
         self.assertEqual(self.runner().run(),{"written":2})
         for alias in aliases:
-            root = ET.parse(self.runner().templates/f"{alias}.svg.tpl").getroot()
+            root = ET.parse((self.runner().icon_sets/"papercraft")/f"{alias}.svg.tpl").getroot()
             self.assertGreater(len(list(root.iter())),4)
 
     def test_native_and_flatpak_own_different_same_named_artwork(self):
@@ -218,7 +218,38 @@ class IntegrationTests(unittest.TestCase):
         built_in.write_text("stock")
         self.runner().run()
         self.assertFalse(self.generated("sample.desktop").exists())
-        self.assertEqual(list(self.runner().templates.glob("*.tpl")),[])
+        self.assertEqual(list((self.runner().icon_sets/"papercraft").glob("*.tpl")),[])
+
+    def test_arcade_variant_and_cleanup(self):
+        self.icon(self.system, "paint.svg")
+        desktop = self.launcher(self.system, "paint.desktop", "paint")
+        runner = self.runner()
+        runner.run()
+        alias = self.alias(self.generated(desktop.name))
+        pixel = runner.icon_sets/"arcade"/f"{alias}.svg.tpl"
+        smooth = runner.icon_sets/"papercraft"/pixel.name
+        self.assertTrue(smooth.is_file())
+        self.assertEqual(ET.parse(pixel).getroot().get("shape-rendering"), "crispEdges")
+        self.assertTrue("{{ icon_main }}" in pixel.read_text() or "mix icon_main" in pixel.read_text())
+        self.assertEqual(self.runner().run(), {})
+        self.runner().run(True)
+        self.assertFalse(pixel.exists())
+        self.assertFalse(smooth.exists())
+
+    def test_switching_to_arcade_restores_existing_template(self):
+        self.launcher(self.system, "sample.desktop", "sample")
+        runner = self.runner()
+        manual = runner.icon_sets/"arcade"/"sample.svg.tpl"
+        manual.parent.mkdir(parents=True)
+        manual.write_text("manual")
+        runner.run()
+        override = self.generated("sample.desktop")
+        self.assertTrue(override.is_file())
+        runner.current.mkdir(parents=True)
+        (runner.current/"icons.name").write_text("arcade\n")
+        self.runner().run()
+        self.assertFalse(override.exists())
+        self.assertEqual(manual.read_text(), "manual")
 
     def test_appimage_discovers_local_path(self):
         path = self.home/"App Images/Paint.AppImage"

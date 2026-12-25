@@ -23,6 +23,14 @@ Item {
         function onValuesChanged() { root.schedule() }
     }
 
+    FileView {
+        path: Quickshell.env("HOME") + "/.local/state/omarchy/current/icons.name"
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root.schedule()
+    }
+
     // Also catches icon-only updates and exports arriving after a desktop file.
     Timer {
         interval: 60000

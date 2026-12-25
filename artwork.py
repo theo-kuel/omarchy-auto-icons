@@ -3,7 +3,6 @@
 import colorsys
 from collections import Counter
 from io import BytesIO
-from pathlib import Path
 import subprocess
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
@@ -135,3 +134,45 @@ def template(image, title):
   </g>
 </svg>
 '''.encode()
+
+
+def arcade_template(image, title):
+    """Draw crisp 28-unit pixels on the same 16-cell grid as stock Arcade icons."""
+    bounds = image.getchannel("A").point(lambda alpha: 255 if alpha >= 110 else 0).getbbox()
+    if not bounds:
+        raise ValueError("icon is transparent")
+    cropped = image.crop(bounds)
+    scale = 14 / max(cropped.size)
+    size = tuple(max(1, round(dimension * scale)) for dimension in cropped.size)
+    pixels = cropped.resize(size, Image.Resampling.BOX)
+    left = (16 - pixels.width) // 2
+    top = (16 - pixels.height) // 2
+    cells = {}
+    for y in range(pixels.height):
+        for x in range(pixels.width):
+            red, green, blue, alpha = pixels.getpixel((x, y))
+            if alpha >= 96:
+                cells[x + left, y + top] = role_for((red, green, blue))
+    if not cells:
+        raise ValueError("icon has no visible pixels")
+    monochrome = len(set(cells.values())) == 1
+    shadow = set()
+    layers = {"{{ icon_shadow }}": shadow}
+    for (x, y), role in cells.items():
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            neighbor = (x + dx, y + dy)
+            if neighbor not in cells:
+                shadow.add(neighbor)
+        fill = "{{ icon_main }}" if monochrome or role == "main" else ROLES[role]
+        layers.setdefault(fill, set()).add((x, y))
+    lines = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" '
+        'viewBox="0 0 512 512" shape-rendering="crispEdges">',
+        f"  {MARKER}",
+        f"  <title>{escape(title)}</title>",
+    ]
+    for fill, points in layers.items():
+        if points:
+            data = "".join(f"M{32+x*28} {32+y*28}h28v28h-28z" for x, y in sorted(points))
+            lines.append(f'  <path fill="{fill}" stroke="{fill}" d="{data}"/>')
+    return ("\n".join([*lines, "</svg>"]) + "\n").encode()

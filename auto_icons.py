@@ -22,11 +22,12 @@ import tempfile
 
 from PIL import Image, PngImagePlugin
 
-from artwork import MARKER, MAX_SOURCE, decode, placeholder, template
+from artwork import MARKER, MAX_SOURCE, arcade_template, decode, placeholder, template
 
 PLUGIN = "kerry.auto-icons"
 PREFIX = "kerry-auto-icon-"
-VERSION = 3
+VERSION = 4
+ICON_SETS = ("papercraft", "arcade")
 DESKTOP_MAX = 1024 * 1024
 ICON_SUFFIXES = (".svg", ".png", ".webp", ".xpm", ".ico", ".jpg", ".jpeg")
 COMMENT = f"# {PLUGIN} "
@@ -214,12 +215,17 @@ def appimage_icon(path, icon):
     return None
 
 
+def render_artwork(image, title, sets):
+    renderers = {"papercraft": template, "arcade": arcade_template}
+    return {name: renderers[name](image, title) for name in sets}
+
+
 class Reconciler:
     def __init__(self, home, data, config, state, stock, roots, desktops):
         self.home, self.data, self.config, self.state, self.stock = home, data, config, state, stock
         self.desktops = desktops
         self.applications = data / "applications"
-        self.templates = config / "omarchy/icons/papercraft"
+        self.icon_sets = config / "omarchy/icons"
         self.fallback = data / "icons/hicolor/256x256/apps"
         self.current = home / ".local/state/omarchy/current"
         self.roots = list(dict.fromkeys([data, *roots, home/".local/share/flatpak/exports/share",
@@ -253,11 +259,11 @@ class Reconciler:
         return ((not only or bool(only & self.desktops)) and not (excluded & self.desktops)
                 and (not executable or shutil.which(executable) is not None))
 
-    def existing_template(self, icon):
+    def existing_template(self, icon, icon_set):
         name = Path(icon).name.removesuffix(".svg")
         if not name or icon.startswith(PREFIX):
             return False
-        for directory in (self.templates, self.stock/"icons/papercraft"):
+        for directory in (self.icon_sets/icon_set, self.stock/"icons"/icon_set):
             if any(safe_file(directory / (name + suffix)) for suffix in (".svg", ".svg.tpl")):
                 return True
         return False
@@ -351,7 +357,11 @@ class Reconciler:
                 return
         entry = parse(data)
         icon = entry.get("Icon", "")
-        if remove or not self.visible(app_id, entry) or self.existing_template(icon):
+        missing_sets = [name for name in ICON_SETS if not self.existing_template(icon, name)]
+        # Preserve the real Icon name when the selected set already supplies it.
+        covered = (self.active_set not in missing_sets if self.active_set in ICON_SETS
+                   else len(missing_sets) != len(ICON_SETS))
+        if remove or not self.visible(app_id, entry) or covered:
             if owned:
                 self.restore(override, owned, snapshot)
             return
@@ -373,13 +383,15 @@ class Reconciler:
             except OSError:
                 continue
         checksum = digest(json.dumps([VERSION, title, icon, stamps, shutil.which("unsquashfs")]).encode())
-        source = self.templates/f"{alias}.svg.tpl"
+        sources = {name: self.icon_sets/name/f"{alias}.svg.tpl" for name in missing_sets}
         original = self.fallback/f"{alias}.png"
         original_owned = owned_png(original)
-        if (source.exists() and not owned_svg(source)) or (original.exists() and not original_owned):
+        if ((original.exists() and not original_owned)
+                or any(path.exists() and not owned_svg(path) for path in sources.values())):
             return
         stamp = f"<!-- Source: {checksum} -->".encode()
-        if not (source.exists() and original_owned and stamp in read(source, MAX_SOURCE)[:1024]):
+        if not (original_owned and all(path.exists() and stamp in read(path, MAX_SOURCE)[:1024]
+                                      for path in sources.values())):
             image = None
             for path in candidates:
                 try:
@@ -395,17 +407,17 @@ class Reconciler:
                 image = placeholder(title)
                 self.stats["placeholders"] += 1
             try:
-                svg = template(image, title)
+                artwork = render_artwork(image, title, sources)
             except ValueError:
                 image = placeholder(title)
-                svg = template(image, title)
-            svg = svg.replace(MARKER.encode(), MARKER.encode()+b"\n  "+stamp, 1)
+                artwork = render_artwork(image, title, sources)
             png = BytesIO()
             metadata = PngImagePlugin.PngInfo()
             metadata.add_text("Generator", PLUGIN)
             image.save(png, "PNG", pnginfo=metadata)
             atomic(original, png.getvalue())
-            atomic(source, svg)
+            for name, svg in artwork.items():
+                atomic(sources[name], svg.replace(MARKER.encode(), MARKER.encode()+b"\n  "+stamp, 1))
             self.changed = True
             self.stats["written"] += 1
         wrapped = packed_override(data, alias, "local" if local else "system", entry.get("Icon"),
@@ -423,6 +435,10 @@ class Reconciler:
             return self.reconcile(remove)
 
     def reconcile(self, remove):
+        try:
+            self.active_set = (self.current/"icons.name").read_text().strip() or "papercraft"
+        except FileNotFoundError:
+            self.active_set = "papercraft"
         for app_id, candidates in self.entries().items():
             try:
                 self.process(app_id, candidates, remove)
@@ -431,10 +447,11 @@ class Reconciler:
                 self.claimed.add(PREFIX + digest(app_id.encode())[:24])
                 self.stats["errors"] += 1
                 print(f"{app_id[:140]}: {str(error)[:240]}", file=sys.stderr)
-        for path in self.templates.glob(f"{PREFIX}*.svg.tpl"):
-            if path.name[:-8] not in self.claimed and owned_svg(path):
-                path.unlink()
-                self.changed = True
+        for name in ICON_SETS:
+            for path in (self.icon_sets/name).glob(f"{PREFIX}*.svg.tpl"):
+                if path.name[:-8] not in self.claimed and owned_svg(path):
+                    path.unlink()
+                    self.changed = True
         for path in self.fallback.glob(f"{PREFIX}*.png"):
             if path.stem not in self.claimed and owned_png(path):
                 path.unlink()
